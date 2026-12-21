@@ -196,6 +196,9 @@ class PublishAttempt(Base):
     content_item_id: Mapped[UUID] = mapped_column(
         ForeignKey("content_items.id", ondelete="CASCADE"), nullable=False
     )
+    content_revision_id: Mapped[UUID] = mapped_column(
+        ForeignKey("content_revisions.id", ondelete="RESTRICT"), nullable=False
+    )
     revision_number: Mapped[int] = mapped_column(Integer, nullable=False)
     idempotency_key: Mapped[str] = mapped_column(String(255), nullable=False)
     attempt_number: Mapped[int] = mapped_column(Integer, nullable=False)

@@ -89,6 +89,10 @@ def save_revision(
             status="draft",
             approved_revision_number=None,
             scheduled_at=None,
+            published_at=None,
+            provider_post_id=None,
+            attempt_count=0,
+            next_retry_at=None,
         )
         .execution_options(synchronize_session=False)
     )
@@ -126,6 +130,12 @@ def approve_revision(
     revision = ensure_editable(item, expected_revision_id)
     if any(finding.get("severity") == "error" for finding in revision.validation_findings):
         raise ApprovalBlocked
+    if item.status in {"approved", "scheduled"} and (
+        item.approved_revision_number == revision.revision_number
+    ):
+        return item
+    if item.status != "draft":
+        raise ContentNotEditable
 
     claim = session.execute(
         update(ContentItem)

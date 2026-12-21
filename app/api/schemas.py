@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Literal
 from uuid import UUID
 
@@ -115,3 +115,44 @@ class ContentEdit(BaseModel):
 
 class RevisionAction(BaseModel):
     expected_revision_id: UUID
+
+
+class ScheduleRequest(BaseModel):
+    expected_revision_id: UUID
+    scheduled_at: datetime
+
+    @field_validator("scheduled_at")
+    @classmethod
+    def require_timezone_and_normalize(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("scheduled_at must include a timezone.")
+        return value.astimezone(timezone.utc)
+
+
+class RetryRequest(BaseModel):
+    expected_revision_id: UUID
+    confirm_ambiguous: bool = False
+
+
+class PublishAttemptRead(BaseModel):
+    id: UUID
+    content_revision_id: UUID
+    revision_number: int
+    idempotency_key: str
+    attempt_number: int
+    status: str
+    provider_status_code: int | None
+    error_code: str | None
+    provider_post_id: str | None
+    retry_at: datetime | None
+    started_at: datetime | None
+    completed_at: datetime | None
+    created_at: datetime
+
+
+class AnalyticsRead(BaseModel):
+    content_item_id: UUID
+    channel: Channel
+    source: str
+    captured_at: datetime
+    metrics: dict[str, int | str]

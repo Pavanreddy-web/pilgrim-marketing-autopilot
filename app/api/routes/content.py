@@ -10,10 +10,13 @@ from app.api.schemas import (
     ContentRead,
     GenerationCreate,
     GenerationResponse,
+    PublishAttemptRead,
     RevisionAction,
+    RetryRequest,
+    ScheduleRequest,
 )
 from app.core.auth import require_admin
-from app.db.models import ContentItem
+from app.db.models import ContentItem, PublishAttempt
 from app.providers.llm import DraftOutput, LLMError
 from app.services.generation import (
     GenerationInProgress,
@@ -28,6 +31,17 @@ from app.services.revisions import (
     RevisionConflict,
     approve_revision,
     save_revision,
+)
+from app.services.publishing import (
+    AmbiguousPublishConfirmationRequired,
+    PublishConflict,
+    PublishContentNotFound,
+    RevisionNotApproved,
+    UnsupportedPublishChannel,
+    cancel_scheduled,
+    publish_now,
+    retry_content,
+    schedule_content,
 )
 
 router = APIRouter(
@@ -228,3 +242,139 @@ def regenerate_content(
     except ContentNotFound as exc:
         raise HTTPException(status_code=404, detail="Content item not found.") from exc
     return _content_read(revised)
+
+
+@router.post("/content/{content_id}/schedule", response_model=ContentRead)
+def schedule_content_item(
+    content_id: UUID,
+    payload: ScheduleRequest,
+    response: Response,
+    session: Session = Depends(get_db_session),
+) -> ContentRead:
+    try:
+        item, created = schedule_content(
+            session,
+            content_id,
+            payload.expected_revision_id,
+            payload.scheduled_at,
+        )
+    except PublishContentNotFound as exc:
+        raise HTTPException(status_code=404, detail="Content item not found.") from exc
+    except (PublishConflict, RevisionNotApproved) as exc:
+        raise HTTPException(
+            status_code=409, detail="Only the approved current revision can be scheduled."
+        ) from exc
+    except UnsupportedPublishChannel as exc:
+        raise HTTPException(
+            status_code=422,
+            detail="Publishing is currently available only for Telegram and email.",
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    response.status_code = status.HTTP_201_CREATED if created else status.HTTP_200_OK
+    return _content_read(item)
+
+
+@router.post("/content/{content_id}/publish", response_model=ContentRead)
+def publish_content_now(
+    content_id: UUID,
+    payload: RevisionAction,
+    response: Response,
+    session: Session = Depends(get_db_session),
+) -> ContentRead:
+    try:
+        item, queued = publish_now(
+            session, content_id, payload.expected_revision_id
+        )
+    except PublishContentNotFound as exc:
+        raise HTTPException(status_code=404, detail="Content item not found.") from exc
+    except (PublishConflict, RevisionNotApproved) as exc:
+        raise HTTPException(
+            status_code=409, detail="Only the approved current revision can be published."
+        ) from exc
+    except UnsupportedPublishChannel as exc:
+        raise HTTPException(
+            status_code=422,
+            detail="Publishing is currently available only for Telegram and email.",
+        ) from exc
+    response.status_code = status.HTTP_202_ACCEPTED if queued else status.HTTP_200_OK
+    return _content_read(item)
+
+
+@router.post("/content/{content_id}/retry", response_model=ContentRead)
+def retry_content_item(
+    content_id: UUID,
+    payload: RetryRequest,
+    response: Response,
+    session: Session = Depends(get_db_session),
+) -> ContentRead:
+    try:
+        item, queued = retry_content(
+            session,
+            content_id,
+            payload.expected_revision_id,
+            confirm_ambiguous=payload.confirm_ambiguous,
+        )
+    except PublishContentNotFound as exc:
+        raise HTTPException(status_code=404, detail="Content item not found.") from exc
+    except AmbiguousPublishConfirmationRequired as exc:
+        raise HTTPException(
+            status_code=409,
+            detail="The provider may have accepted this publish. Reconcile it before explicitly confirming a retry.",
+        ) from exc
+    except (PublishConflict, RevisionNotApproved) as exc:
+        raise HTTPException(
+            status_code=409, detail="Only a failed item with its approved revision can be retried."
+        ) from exc
+    except UnsupportedPublishChannel as exc:
+        raise HTTPException(
+            status_code=422,
+            detail="Publishing is currently available only for Telegram and email.",
+        ) from exc
+    response.status_code = status.HTTP_202_ACCEPTED if queued else status.HTTP_200_OK
+    return _content_read(item)
+
+
+@router.post("/content/{content_id}/cancel", response_model=ContentRead)
+def cancel_content_schedule(
+    content_id: UUID,
+    payload: RevisionAction,
+    response: Response,
+    session: Session = Depends(get_db_session),
+) -> ContentRead:
+    try:
+        item, _cancelled = cancel_scheduled(
+            session, content_id, payload.expected_revision_id
+        )
+    except PublishContentNotFound as exc:
+        raise HTTPException(status_code=404, detail="Content item not found.") from exc
+    except (PublishConflict, RevisionNotApproved) as exc:
+        raise HTTPException(
+            status_code=409, detail="Only a scheduled item with its approved revision can be cancelled."
+        ) from exc
+    except UnsupportedPublishChannel as exc:
+        raise HTTPException(
+            status_code=422,
+            detail="Publishing is currently available only for Telegram and email.",
+        ) from exc
+    response.status_code = status.HTTP_200_OK
+    return _content_read(item)
+
+
+@router.get(
+    "/content/{content_id}/attempts",
+    response_model=list[PublishAttemptRead],
+)
+def list_publish_attempts(
+    content_id: UUID,
+    session: Session = Depends(get_db_session),
+) -> list[PublishAttempt]:
+    if session.get(ContentItem, content_id) is None:
+        raise HTTPException(status_code=404, detail="Content item not found.")
+    return list(
+        session.scalars(
+            select(PublishAttempt)
+            .where(PublishAttempt.content_item_id == content_id)
+            .order_by(PublishAttempt.attempt_number.desc(), PublishAttempt.created_at.desc())
+        )
+    )

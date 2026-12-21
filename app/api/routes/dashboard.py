@@ -18,7 +18,7 @@ from app.core.auth import (
     session_cookie_is_secure,
 )
 from app.core.config import Settings, get_settings
-from app.db.models import ContentItem, Product, Topic
+from app.db.models import ContentItem, Product, PublishAttempt, Topic
 
 router = APIRouter(tags=["dashboard"])
 templates = Jinja2Templates(
@@ -206,6 +206,13 @@ def content_review_page(
         if current.product_skus
         else []
     )
+    attempts = list(
+        session.scalars(
+            select(PublishAttempt)
+            .where(PublishAttempt.content_item_id == item.id)
+            .order_by(PublishAttempt.attempt_number.desc())
+        )
+    )
     has_errors = any(
         finding.get("severity") == "error"
         for finding in current.validation_findings
@@ -220,6 +227,10 @@ def content_review_page(
             "current": current,
             "topic": topic,
             "products": products,
+            "attempts": attempts,
+            "latest_attempt": attempts[0] if attempts else None,
+            "can_publish": item.channel in {"telegram", "email"},
+            "can_edit": item.status in {"draft", "approved", "scheduled", "failed"},
             "history": sorted(
                 item.revisions, key=lambda revision: revision.revision_number, reverse=True
             ),

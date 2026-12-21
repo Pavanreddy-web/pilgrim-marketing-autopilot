@@ -20,12 +20,16 @@ class Settings(BaseSettings):
     resend_api_key: SecretStr = SecretStr("")
     brevo_api_key: SecretStr = SecretStr("")
     email_from: str = ""
+    email_test_recipient: str = ""
 
     llm_provider: Literal["openai", "gemini", "groq"] = "openai"
     llm_model: str = "gpt-4o-mini"
     llm_api_key: SecretStr = SecretStr("")
     llm_timeout_seconds: float = Field(default=30, gt=0, le=120)
     llm_max_retries: int = Field(default=2, ge=0, le=5)
+    publish_timeout_seconds: float = Field(default=20, gt=0, le=120)
+    max_publish_retries: int = Field(default=3, ge=0, le=10)
+    worker_poll_seconds: float = Field(default=5, gt=0, le=60)
 
     model_config = SettingsConfigDict(
         env_file=".env",
