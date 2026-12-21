@@ -42,6 +42,19 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _safe_exception_message(exc: Exception, settings: Settings) -> str:
+    message = str(exc) or "(no exception message)"
+    for credential in (
+        settings.telegram_bot_token,
+        settings.resend_api_key,
+        settings.brevo_api_key,
+    ):
+        secret = credential.get_secret_value()
+        if secret:
+            message = message.replace(secret, "[REDACTED]")
+    return " ".join(message.split())[:500]
+
+
 def retry_delay(
     attempt_number: int,
     retry_after: float | None = None,
@@ -100,7 +113,12 @@ class PublishingWorker:
             self._finish_failure(job, exc)
         except Exception as exc:
             # Unknown transport failures may happen after a provider accepted the request.
-            logger.error("Publisher raised %s; marking the attempt ambiguous.", type(exc).__name__)
+            logger.error(
+                "Unexpected %s publisher error (%s): %s; marking the attempt ambiguous.",
+                job.channel,
+                type(exc).__name__,
+                _safe_exception_message(exc, self.settings),
+            )
             self._finish_failure(
                 job,
                 PublishError(

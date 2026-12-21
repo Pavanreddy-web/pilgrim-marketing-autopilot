@@ -85,10 +85,10 @@ def publish_client() -> Generator[tuple[TestClient, sessionmaker[Session]], None
     test_engine.dispose()
 
 
-def _create_approved_email(client: TestClient) -> tuple[str, str]:
+def _create_approved_content(client: TestClient, channel: str) -> tuple[str, str]:
     response = client.post(
         "/api/v1/content/generations",
-        json={"topic_id": "T01", "channels": ["email"]},
+        json={"topic_id": "T01", "channels": [channel]},
     )
     assert response.status_code == 201
     content_id = response.json()["results"][0]["content_id"]
@@ -101,6 +101,10 @@ def _create_approved_email(client: TestClient) -> tuple[str, str]:
     )
     assert approved.status_code == 200
     return content_id, revision_id
+
+
+def _create_approved_email(client: TestClient) -> tuple[str, str]:
+    return _create_approved_content(client, "email")
 
 
 def _publish_settings(**values: Any) -> Settings:
@@ -148,6 +152,72 @@ def test_telegram_publisher_sends_and_returns_provider_message_id() -> None:
 
     assert receipt.provider_message_id == "321"
     assert receipt.status_code == 200
+
+
+def test_telegram_success_response_completes_worker_publish(publish_client) -> None:
+    client, sessions = publish_client
+    content_id, revision_id = _create_approved_content(client, "telegram")
+    _queue_now(client, content_id, revision_id)
+    settings = _publish_settings()
+    telegram = TelegramPublisher(
+        settings,
+        transport=httpx.MockTransport(
+            lambda _: httpx.Response(
+                200, json={"ok": True, "result": {"message_id": 321}}
+            )
+        ),
+    )
+    worker = PublishingWorker(
+        settings,
+        sessions,
+        publishers={"telegram": telegram},
+        clock=lambda: datetime.now(timezone.utc) + timedelta(seconds=1),
+    )
+
+    assert worker.run_once() is True
+    with sessions() as session:
+        item = session.get(ContentItem, UUID(content_id))
+        attempt = session.scalar(select(PublishAttempt))
+        assert item is not None and item.status == "published"
+        assert attempt is not None
+        assert attempt.status == "succeeded"
+        assert attempt.provider_post_id == "321"
+
+
+def test_unexpected_provider_error_logs_reason_without_token(
+    publish_client, caplog
+) -> None:
+    client, sessions = publish_client
+    content_id, revision_id = _create_approved_content(client, "telegram")
+    _queue_now(client, content_id, revision_id)
+    settings = _publish_settings()
+
+    class BrokenPublisher:
+        def publish(self, body: str, subject: str | None = None) -> PublishReceipt:
+            raise RuntimeError(
+                "TLS setup failed for "
+                "https://api.telegram.org/bottest-telegram-token/sendMessage"
+            )
+
+    worker = PublishingWorker(
+        settings,
+        sessions,
+        publishers={"telegram": BrokenPublisher()},
+        clock=lambda: datetime.now(timezone.utc) + timedelta(seconds=1),
+    )
+
+    with caplog.at_level("ERROR", logger="app.worker"):
+        assert worker.run_once() is True
+
+    assert "TLS setup failed" in caplog.text
+    assert "RuntimeError" in caplog.text
+    assert "test-telegram-token" not in caplog.text
+    assert "[REDACTED]" in caplog.text
+    with sessions() as session:
+        attempt = session.scalar(select(PublishAttempt))
+        assert attempt is not None
+        assert attempt.status == "ambiguous"
+        assert attempt.error_code == "unexpected_provider_error"
 
 
 def test_resend_publisher_sends_only_to_test_recipient_and_returns_id() -> None:
