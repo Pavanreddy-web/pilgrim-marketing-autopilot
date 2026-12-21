@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Millet Mama Content Desk{% endblock %}</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/htmx.org@2.0.4"></script>
+</head>
+<body class="min-h-screen bg-slate-50 text-slate-900">
+  {% if email %}
+  <header class="border-b bg-white">
+    <nav class="mx-auto flex max-w-7xl items-center justify-between px-5 py-4">
+      <a href="/" class="text-lg font-bold tracking-tight">Millet Mama <span class="font-normal text-slate-500">Content Desk</span></a>
+      <div class="flex items-center gap-4 text-sm">
+        <span class="hidden text-slate-600 sm:inline">{{ email }}</span>
+        <form action="/logout" method="post">
+          <button class="rounded-lg border px-3 py-2 font-medium hover:bg-slate-50" type="submit">Log out</button>
+        </form>
+      </div>
+    </nav>
+  </header>
+  {% endif %}
+  <main class="mx-auto max-w-7xl px-5 py-8">
+    {% block content %}{% endblock %}
+  </main>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

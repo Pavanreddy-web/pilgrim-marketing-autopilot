@@ -147,6 +147,7 @@ class ContentRevision(Base):
     body: Mapped[str] = mapped_column(Text, nullable=False)
     subject: Mapped[str | None] = mapped_column(String(200))
     source: Mapped[str] = mapped_column(String(20), nullable=False, default="ai")
+    created_by: Mapped[str | None] = mapped_column(String(255))
     validation_findings: Mapped[list[dict[str, Any]]] = mapped_column(
         JSON, nullable=False, default=list
     )

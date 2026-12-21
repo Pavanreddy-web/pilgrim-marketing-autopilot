@@ -47,7 +47,7 @@ class GenerationCreate(BaseModel):
 
 class ValidationFinding(BaseModel):
     code: str
-    severity: Literal["error", "warning"]
+    severity: Literal["error", "warning", "info"]
     message: str
 
 
@@ -83,8 +83,35 @@ class ContentRead(BaseModel):
     channel: Channel
     status: str
     current_revision_number: int
+    current_revision_id: UUID
+    approved_revision_number: int | None
+    scheduled_at: datetime | None
     created_at: datetime
     body: str
     subject: str | None
     product_skus: list[str]
     validation_findings: list[ValidationFinding]
+
+
+class ContentEdit(BaseModel):
+    expected_revision_id: UUID
+    body: str = Field(min_length=1, max_length=20_000)
+    subject: str | None = Field(default=None, max_length=200)
+
+    @field_validator("body")
+    @classmethod
+    def strip_body(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("body must not be blank")
+        return value
+
+    @field_validator("subject")
+    @classmethod
+    def strip_subject(cls, value: str | None) -> str | None:
+        value = value.strip() if value is not None else None
+        return value or None
+
+
+class RevisionAction(BaseModel):
+    expected_revision_id: UUID

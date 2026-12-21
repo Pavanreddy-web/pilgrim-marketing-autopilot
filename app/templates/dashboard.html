@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% block title %}Dashboard · Millet Mama Content Desk{% endblock %}
+{% block content %}
+<div class="flex flex-wrap items-end justify-between gap-4">
+  <div><p class="text-sm font-semibold uppercase tracking-wide text-emerald-700">Overview</p><h1 class="mt-1 text-3xl font-bold">Content review</h1><p class="mt-2 text-slate-600">Review drafts, resolve findings, then approve the exact revision.</p></div>
+  <div class="flex gap-2">
+    <a href="/exports/content.csv" class="rounded-lg border bg-white px-4 py-2.5 text-sm font-semibold hover:bg-slate-50">Export CSV</a>
+    <button id="open-generate" class="rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800">Generate drafts</button>
+  </div>
+</div>
+
+<section class="mt-7 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6" aria-label="Content status summary">
+  {% for label, value, color in [
+    ("Total topics", kpis.topics, "text-slate-900"),
+    ("Pending review", kpis.drafts, "text-amber-700"),
+    ("Approved", kpis.approved, "text-emerald-700"),
+    ("Scheduled", kpis.scheduled, "text-blue-700"),
+    ("Published", kpis.published, "text-indigo-700"),
+    ("Failed", kpis.failed, "text-rose-700")
+  ] %}
+  <article class="rounded-xl border bg-white p-4"><p class="text-sm text-slate-600">{{ label }}</p><p class="mt-2 text-3xl font-bold {{ color }}">{{ value }}</p></article>
+  {% endfor %}
+</section>
+
+<section class="mt-9">
+  <div class="mb-4 flex flex-wrap items-end justify-between gap-3">
+    <div><h2 class="text-xl font-bold">Content</h2><p class="mt-1 text-sm text-slate-600">Filter by channel, status, or topic.</p></div>
+    <form id="filters" action="/" method="get" hx-get="/partials/content-table" hx-trigger="change" hx-target="#content-table" hx-swap="outerHTML" class="flex flex-wrap gap-2">
+      <select name="channel" class="rounded-lg border bg-white px-3 py-2 text-sm" aria-label="Filter by channel">
+        <option value="">All channels</option>{% for channel in channels %}<option value="{{ channel }}" {% if selected_channel == channel %}selected{% endif %}>{{ channel|capitalize }}</option>{% endfor %}
+      </select>
+      <select name="status" class="rounded-lg border bg-white px-3 py-2 text-sm" aria-label="Filter by status">
+        <option value="">All statuses</option>{% for status in statuses %}<option value="{{ status }}" {% if selected_status == status %}selected{% endif %}>{{ status|capitalize }}</option>{% endfor %}
+      </select>
+      <select name="topic_id" class="max-w-64 rounded-lg border bg-white px-3 py-2 text-sm" aria-label="Filter by topic">
+        <option value="">All topics</option>{% for topic in topics %}<option value="{{ topic.id }}" {% if selected_topic_id == topic.id %}selected{% endif %}>{{ topic.id }} · {{ topic.title }}</option>{% endfor %}
+      </select>
+      <noscript><button class="rounded-lg border bg-white px-3 py-2 text-sm">Apply filters</button></noscript>
+    </form>
+  </div>
+  {% include "content_table.html" %}
+</section>
+
+<dialog id="generate-dialog" class="w-full max-w-lg rounded-2xl p-0 shadow-xl backdrop:bg-slate-900/40">
+  <form id="generate-form" class="p-6">
+    <div class="flex items-start justify-between"><div><h2 class="text-xl font-bold">Generate drafts</h2><p class="mt-1 text-sm text-slate-600">Choose a topic and one or more channels.</p></div><button id="close-generate" type="button" class="rounded px-2 text-xl text-slate-500" aria-label="Close dialog">×</button></div>
+    <label class="mt-5 block text-sm font-medium">Topic
+      <select name="topic_id" required class="mt-1 w-full rounded-lg border px-3 py-2">{% for topic in topics %}<option value="{{ topic.id }}">{{ topic.id }} · {{ topic.title }}</option>{% endfor %}</select>
+    </label>
+    <fieldset class="mt-4"><legend class="text-sm font-medium">Target channels</legend><div class="mt-2 grid grid-cols-2 gap-2">
+      {% for channel in channels %}<label class="flex items-center gap-2 rounded-lg border p-3 text-sm"><input type="checkbox" name="channels" value="{{ channel }}" {% if loop.first %}checked{% endif %}>{{ channel|capitalize }}</label>{% endfor %}
+    </div></fieldset>
+    <p id="generation-result" class="mt-4 max-h-48 overflow-auto whitespace-pre-wrap rounded-lg bg-slate-50 p-3 text-sm text-slate-700" role="status" aria-live="polite"></p>
+    <div class="mt-5 flex justify-end gap-2"><button type="button" id="cancel-generate" class="rounded-lg border px-4 py-2 text-sm font-semibold">Cancel</button><button type="submit" class="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white">Generate</button></div>
+  </form>
+</dialog>
+{% endblock %}
+{% block scripts %}
+<script>
+const dialog = document.getElementById("generate-dialog");
+document.getElementById("open-generate").addEventListener("click", () => dialog.showModal());
+document.getElementById("close-generate").addEventListener("click", () => dialog.close());
+document.getElementById("cancel-generate").addEventListener("click", () => dialog.close());
+document.getElementById("generate-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = new FormData(event.currentTarget);
+  const result = document.getElementById("generation-result");
+  const channels = form.getAll("channels");
+  if (!channels.length) {
+    result.textContent = "Select at least one channel.";
+    return;
+  }
+  result.textContent = "Generating drafts…";
+  try {
+    const response = await fetch("/api/v1/content/generations", {
+      method: "POST",
+      headers: {"Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID()},
+      body: JSON.stringify({topic_id: form.get("topic_id"), channels})
+    });
+    const data = await response.json();
+    result.textContent = JSON.stringify(data, null, 2);
+    if (response.ok) window.setTimeout(() => window.location.reload(), 1200);
+  } catch (_) {
+    result.textContent = "Could not reach the server. No success was assumed; retry when connected.";
+  }
+});
+</script>
+{% endblock %}

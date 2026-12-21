@@ -18,6 +18,11 @@ from app.db.models import (
     Topic,
 )
 from app.providers.llm import DraftOutput, LLMError, LLMProvider
+from app.services.revisions import (
+    ContentNotEditable,
+    ensure_editable,
+    save_revision,
+)
 from app.services.validation import products_mentioned, validate_draft
 
 BRAND_VOICE_FALLBACK_PATH = Path(__file__).resolve().parents[2] / "data" / "brand_voice.md"
@@ -143,6 +148,42 @@ class GenerationService:
             if generation_request is not None:
                 self._mark_failed(session, generation_request.idempotency_key, exc)
             raise
+
+    def regenerate_revision(
+        self,
+        session: Session,
+        content_item: ContentItem,
+        expected_revision_id: uuid.UUID,
+        requested_by: str,
+    ) -> ContentItem:
+        ensure_editable(content_item, expected_revision_id)
+        if content_item.topic_id is None:
+            raise ContentNotEditable
+        topic = session.scalar(
+            select(Topic)
+            .options(selectinload(Topic.pillar))
+            .where(Topic.id == content_item.topic_id)
+        )
+        if topic is None:
+            raise ContentNotEditable
+        products = list(session.scalars(select(Product).order_by(Product.sku)))
+        draft = self.llm.generate_draft(
+            SYSTEM_PROMPT,
+            self._user_prompt(
+                topic,
+                content_item.channel,
+                products,
+                load_brand_voice(self.brand_voice_path),
+            ),
+        )
+        return save_revision(
+            session,
+            content_item.id,
+            expected_revision_id,
+            draft,
+            source="ai",
+            created_by=requested_by,
+        )
 
     def _generate_channels(
         self,

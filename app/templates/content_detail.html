@@ -1,0 +1,111 @@
+{% extends "base.html" %}
+{% block title %}Review {{ item.channel|capitalize }} · Millet Mama{% endblock %}
+{% block content %}
+<a href="/" class="text-sm font-semibold text-emerald-700 hover:underline">← Back to dashboard</a>
+<div class="mt-4 flex flex-wrap items-start justify-between gap-4">
+  <div><p class="text-sm font-semibold uppercase tracking-wide text-emerald-700">Revision {{ current.revision_number }}</p><h1 class="mt-1 text-3xl font-bold">{{ item.channel|capitalize }} draft</h1><p class="mt-2 text-slate-600">Status: <span class="font-semibold capitalize">{{ item.status }}</span> · Content {{ item.id }}</p></div>
+  <button id="regenerate-button" class="rounded-lg border bg-white px-4 py-2.5 text-sm font-semibold hover:bg-slate-50">Regenerate draft</button>
+</div>
+
+<div class="mt-6 grid gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(16rem,1fr)]">
+  <section class="space-y-5">
+    <article class="rounded-xl border bg-white p-5">
+      <h2 class="text-lg font-bold">Draft</h2>
+      {% if item.channel == "email" %}<p class="mt-4 text-xs font-semibold uppercase tracking-wide text-slate-500">Subject</p><p class="mt-1 font-medium">{{ current.subject or "No subject" }}</p>{% endif %}
+      <p class="mt-4 whitespace-pre-wrap leading-7">{{ current.body }}</p>
+    </article>
+    <article class="rounded-xl border bg-white p-5">
+      <div class="flex flex-wrap items-center justify-between gap-2"><h2 class="text-lg font-bold">Validation findings</h2><span class="text-sm {% if has_errors %}text-rose-700{% else %}text-emerald-700{% endif %}">{% if has_errors %}Resolve errors before approval{% else %}No hard errors{% endif %}</span></div>
+      {% if current.validation_findings %}
+      <ul class="mt-4 space-y-2">{% for finding in current.validation_findings %}
+        <li class="rounded-lg border p-3 text-sm {% if finding.severity == 'error' %}border-rose-200 bg-rose-50 text-rose-900{% elif finding.severity == 'warning' %}border-amber-200 bg-amber-50 text-amber-900{% else %}border-blue-200 bg-blue-50 text-blue-900{% endif %}">
+          <span class="font-semibold uppercase">{{ finding.severity }}</span> · {{ finding.message }}
+        </li>
+      {% endfor %}</ul>
+      {% else %}<p class="mt-3 text-sm text-slate-600">No findings.</p>{% endif %}
+    </article>
+    <article class="rounded-xl border bg-white p-5">
+      <h2 class="text-lg font-bold">Edit draft</h2><p class="mt-1 text-sm text-slate-600">Saving creates a new revision and clears the current approval.</p>
+      <form id="edit-form" class="mt-4 space-y-3">
+        {% if item.channel == "email" %}<label class="block text-sm font-medium">Email subject<input id="edit-subject" maxlength="200" value="{{ current.subject or '' }}" class="mt-1 w-full rounded-lg border px-3 py-2"></label>{% endif %}
+        <label class="block text-sm font-medium">Body<textarea id="edit-body" required maxlength="20000" rows="9" class="mt-1 w-full rounded-lg border px-3 py-2">{{ current.body }}</textarea></label>
+        <button class="rounded-lg border px-4 py-2 text-sm font-semibold hover:bg-slate-50" type="submit">Save new revision</button>
+      </form>
+    </article>
+  </section>
+
+  <aside class="space-y-5">
+    <article class="rounded-xl border bg-white p-5">
+      <h2 class="text-lg font-bold">Approval</h2>
+      <p class="mt-2 text-sm text-slate-600">Approval applies only to revision {{ current.revision_number }}.</p>
+      <button id="approve-button" {% if has_errors %}disabled{% endif %} class="mt-4 w-full rounded-lg px-4 py-2.5 text-sm font-semibold text-white {% if has_errors %}cursor-not-allowed bg-slate-400{% else %}bg-emerald-700 hover:bg-emerald-800{% endif %}">Approve this revision</button>
+      <p id="action-message" class="mt-3 min-h-5 text-sm" role="status" aria-live="polite"></p>
+    </article>
+    <article class="rounded-xl border bg-white p-5">
+      <h2 class="text-lg font-bold">Context</h2>
+      <dl class="mt-3 space-y-3 text-sm">
+        <div><dt class="text-slate-500">Topic</dt><dd class="font-medium">{{ topic.title if topic else "Topic unavailable" }}</dd></div>
+        <div><dt class="text-slate-500">Pillar</dt><dd class="font-medium">{{ topic.pillar.name if topic else "—" }}</dd></div>
+        <div><dt class="text-slate-500">Products</dt><dd class="mt-1">{% if products %}{% for product in products %}<p class="font-medium">{{ product.name }} <span class="text-slate-500">({{ product.sku }})</span></p><p class="mb-2 text-xs text-slate-600">{{ product.key_facts|join(", ") }}</p>{% endfor %}{% else %}<span class="text-slate-600">No catalog products named.</span>{% endif %}</dd></div>
+      </dl>
+    </article>
+    <article class="rounded-xl border bg-white p-5">
+      <h2 class="text-lg font-bold">Revision history</h2>
+      <ol class="mt-3 space-y-3">{% for revision in history %}
+        <li class="border-l-2 border-slate-200 pl-3">
+          <p class="text-sm font-semibold">Revision {{ revision.revision_number }} · {{ "AI generated" if revision.source == "ai" else "Edited" }}{% if revision.created_by %} by {{ revision.created_by }}{% endif %}</p>
+          <p class="text-xs text-slate-500">{{ revision.created_at.strftime("%Y-%m-%d %H:%M UTC") }}{% if revision.approved_at %} · approved by {{ revision.approved_by }}{% endif %}</p>
+          {% if revision.id != current.id %}<details class="mt-1"><summary class="cursor-pointer text-xs font-semibold text-emerald-700">View prior revision</summary><p class="mt-2 whitespace-pre-wrap text-sm text-slate-600">{{ revision.body }}</p></details>{% endif %}
+        </li>
+      {% endfor %}</ol>
+    </article>
+  </aside>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+const contentId = "{{ item.id }}";
+const revisionId = "{{ current.id }}";
+const message = document.getElementById("action-message");
+async function postAction(path, method, data) {
+  const response = await fetch(path, {
+    method,
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(data)
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.detail || "Request failed.");
+  return result;
+}
+function showFailure(error) {
+  message.textContent = error.message || "The request failed.";
+  message.className = "mt-3 min-h-5 text-sm text-rose-700";
+}
+document.getElementById("edit-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const payload = {
+    expected_revision_id: revisionId,
+    body: document.getElementById("edit-body").value,
+    subject: document.getElementById("edit-subject")?.value || null
+  };
+  try {
+    await postAction(`/api/v1/content/${encodeURIComponent(contentId)}`, "PATCH", payload);
+    window.location.reload();
+  } catch (error) { showFailure(error); }
+});
+document.getElementById("approve-button").addEventListener("click", async () => {
+  try {
+    await postAction(`/api/v1/content/${encodeURIComponent(contentId)}/approve`, "POST", {expected_revision_id: revisionId});
+    window.location.reload();
+  } catch (error) { showFailure(error); }
+});
+document.getElementById("regenerate-button").addEventListener("click", async () => {
+  if (!window.confirm("Generate a new revision? The current approval will be cleared.")) return;
+  message.textContent = "Generating…";
+  try {
+    await postAction(`/api/v1/content/${encodeURIComponent(contentId)}/regenerate`, "POST", {expected_revision_id: revisionId});
+    window.location.reload();
+  } catch (error) { showFailure(error); }
+});
+</script>
+{% endblock %}

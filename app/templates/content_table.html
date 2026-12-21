@@ -1,0 +1,22 @@
+<div id="content-table" class="overflow-x-auto rounded-xl border bg-white">
+  <table class="w-full text-left text-sm">
+    <thead class="bg-slate-100 text-xs uppercase tracking-wide text-slate-600">
+      <tr><th class="px-4 py-3">Topic / content</th><th class="px-4 py-3">Channel</th><th class="px-4 py-3">Status</th><th class="px-4 py-3">Updated</th><th class="px-4 py-3"></th></tr>
+    </thead>
+    <tbody class="divide-y">
+    {% for item in items %}
+      {% set revision = (item.revisions | selectattr("revision_number", "equalto", item.current_revision_number) | first) %}
+      <tr class="hover:bg-slate-50">
+        <td class="max-w-lg px-4 py-3"><p class="truncate font-medium">{{ revision.subject or revision.body }}</p><p class="mt-1 text-xs text-slate-500">Topic {{ item.topic_id or "removed" }} · revision {{ item.current_revision_number }}</p></td>
+        <td class="px-4 py-3 capitalize">{{ item.channel }}</td>
+        <td class="px-4 py-3"><span class="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold capitalize">{{ item.status }}</span></td>
+        <td class="px-4 py-3 text-slate-600">{{ item.updated_at.strftime("%Y-%m-%d %H:%M") }}</td>
+        <td class="px-4 py-3 text-right"><a class="font-semibold text-emerald-700 hover:underline" href="/content/{{ item.id }}">Review</a></td>
+      </tr>
+    {% else %}
+      <tr><td colspan="5" class="px-4 py-10 text-center text-slate-500">No content matches these filters.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <p class="border-t px-4 py-3 text-xs text-slate-500">Showing up to {{ content_limit }} most recent matching items.</p>
+</div>

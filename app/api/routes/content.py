@@ -6,17 +6,28 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.api.dependencies import get_db_session, get_generation_service
 from app.api.schemas import (
+    ContentEdit,
     ContentRead,
     GenerationCreate,
     GenerationResponse,
+    RevisionAction,
 )
 from app.core.auth import require_admin
 from app.db.models import ContentItem
+from app.providers.llm import DraftOutput, LLMError
 from app.services.generation import (
     GenerationInProgress,
     GenerationService,
     IdempotencyConflict,
     TopicNotFound,
+)
+from app.services.revisions import (
+    ApprovalBlocked,
+    ContentNotEditable,
+    ContentNotFound,
+    RevisionConflict,
+    approve_revision,
+    save_revision,
 )
 
 router = APIRouter(
@@ -43,6 +54,9 @@ def _content_read(item: ContentItem) -> ContentRead:
         channel=item.channel,
         status=item.status,
         current_revision_number=item.current_revision_number,
+        current_revision_id=revision.id,
+        approved_revision_number=item.approved_revision_number,
+        scheduled_at=item.scheduled_at,
         created_at=item.created_at,
         body=revision.body,
         subject=revision.subject,
@@ -120,3 +134,97 @@ def get_content(
     if item is None:
         raise HTTPException(status_code=404, detail="Content item not found.")
     return _content_read(item)
+
+
+@router.patch("/content/{content_id}", response_model=ContentRead)
+def edit_content(
+    content_id: UUID,
+    payload: ContentEdit,
+    email: str = Depends(require_admin),
+    session: Session = Depends(get_db_session),
+) -> ContentRead:
+    try:
+        revised = save_revision(
+            session,
+            content_id,
+            payload.expected_revision_id,
+            DraftOutput(body=payload.body, subject=payload.subject),
+            source="human",
+            created_by=email,
+        )
+    except RevisionConflict as exc:
+        raise HTTPException(
+            status_code=409, detail="The content changed; reload before editing."
+        ) from exc
+    except ContentNotEditable as exc:
+        raise HTTPException(
+            status_code=409, detail="This content can no longer be edited."
+        ) from exc
+    except ContentNotFound as exc:
+        raise HTTPException(status_code=404, detail="Content item not found.") from exc
+    return _content_read(revised)
+
+
+@router.post("/content/{content_id}/approve", response_model=ContentRead)
+def approve_content(
+    content_id: UUID,
+    payload: RevisionAction,
+    email: str = Depends(require_admin),
+    session: Session = Depends(get_db_session),
+) -> ContentRead:
+    try:
+        item = approve_revision(
+            session, content_id, payload.expected_revision_id, approved_by=email
+        )
+    except ContentNotFound as exc:
+        raise HTTPException(status_code=404, detail="Content item not found.") from exc
+    except RevisionConflict as exc:
+        raise HTTPException(
+            status_code=409, detail="Only the current revision can be approved."
+        ) from exc
+    except ContentNotEditable as exc:
+        raise HTTPException(
+            status_code=409, detail="This content cannot be approved in its current state."
+        ) from exc
+    except ApprovalBlocked as exc:
+        raise HTTPException(
+            status_code=422,
+            detail="Resolve all hard validation errors before approving this revision.",
+        ) from exc
+    return _content_read(item)
+
+
+@router.post("/content/{content_id}/regenerate", response_model=ContentRead)
+def regenerate_content(
+    content_id: UUID,
+    payload: RevisionAction,
+    service: GenerationService = Depends(get_generation_service),
+    email: str = Depends(require_admin),
+    session: Session = Depends(get_db_session),
+) -> ContentRead:
+    item = session.scalar(
+        select(ContentItem)
+        .options(selectinload(ContentItem.revisions))
+        .where(ContentItem.id == content_id)
+    )
+    if item is None:
+        raise HTTPException(status_code=404, detail="Content item not found.")
+    try:
+        revised = service.regenerate_revision(
+            session, item, payload.expected_revision_id, requested_by=email
+        )
+    except RevisionConflict as exc:
+        raise HTTPException(
+            status_code=409, detail="The content changed; reload before regenerating."
+        ) from exc
+    except ContentNotEditable as exc:
+        raise HTTPException(
+            status_code=409, detail="This content cannot be regenerated in its current state."
+        ) from exc
+    except LLMError as exc:
+        raise HTTPException(
+            status_code=502, detail=f"Draft regeneration failed ({exc.code})."
+        ) from exc
+    except ContentNotFound as exc:
+        raise HTTPException(status_code=404, detail="Content item not found.") from exc
+    return _content_read(revised)
