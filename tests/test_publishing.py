@@ -129,8 +129,14 @@ def _queue_now(client: TestClient, content_id: str, revision_id: str) -> None:
 
 def test_telegram_publisher_sends_and_returns_provider_message_id() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path.endswith("/sendMessage")
-        assert request.read()
+        assert request.method == "POST"
+        assert request.url == (
+            "https://api.telegram.org/bottest-telegram-token/sendMessage"
+        )
+        assert json.loads(request.read()) == {
+            "chat_id": "-100123",
+            "text": "A reviewed post.",
+        }
         return httpx.Response(200, json={"ok": True, "result": {"message_id": 321}})
 
     publisher = TelegramPublisher(
@@ -146,11 +152,16 @@ def test_telegram_publisher_sends_and_returns_provider_message_id() -> None:
 
 def test_resend_publisher_sends_only_to_test_recipient_and_returns_id() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
+        assert request.method == "POST"
         assert request.url == "https://api.resend.com/emails"
         assert request.headers["Authorization"] == "Bearer test-resend-key"
         payload = json.loads(request.read())
-        assert payload["to"] == ["recipient@example.test"]
-        assert payload["subject"] == "Reviewed subject"
+        assert payload == {
+            "from": "Pilgrim Test <test@example.test>",
+            "to": ["recipient@example.test"],
+            "subject": "Reviewed subject",
+            "text": "Reviewed body.",
+        }
         return httpx.Response(200, json={"id": "email-test-123"})
 
     publisher = ResendPublisher(

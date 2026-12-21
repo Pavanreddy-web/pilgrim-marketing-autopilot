@@ -1,3 +1,5 @@
+import json
+
 import httpx
 import pytest
 from pydantic import SecretStr, ValidationError
@@ -151,3 +153,48 @@ def test_llm_timeout_and_retry_settings_are_bounded() -> None:
         Settings(_env_file=None, llm_max_retries=-1)
     with pytest.raises(ValidationError):
         Settings(_env_file=None, llm_max_retries=6)
+
+
+def test_gemini_uses_native_generate_content_request() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.method == "POST"
+        assert str(request.url) == (
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            "gemini-3.8-flash:generateContent"
+        )
+        assert request.headers["x-goog-api-key"] == "test-key"
+        payload = json.loads(request.content)
+        assert payload["systemInstruction"] == {"parts": [{"text": "system"}]}
+        assert payload["contents"] == [{"role": "user", "parts": [{"text": "user"}]}]
+        assert payload["generationConfig"]["responseMimeType"] == "application/json"
+        return httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "text": (
+                                        '{"body":"Hello there","subject":null,'
+                                        '"product_skus":[]}'
+                                    )
+                                }
+                            ]
+                        }
+                    }
+                ]
+            },
+        )
+
+    gemini_settings = settings().model_copy(
+        update={"llm_provider": "gemini", "llm_model": "gemini-3.8-flash"}
+    )
+    provider = HTTPXLLMProvider(
+        gemini_settings,
+        transport=httpx.MockTransport(handler),
+    )
+
+    draft = provider.generate_draft("system", "user")
+
+    assert draft == DraftOutput(body="Hello there", subject=None, product_skus=[])
